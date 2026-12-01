@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.1.3")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.1.4")]
 
 namespace BezaresChat
 {
@@ -720,28 +720,57 @@ namespace BezaresChat
 
         public ConvListBox() { DoubleBuffered = true; }
 
-        /// <summary>Sin borrar el fondo antes de pintar: cada fila se pinta entera (DrawConv), así no parpadea.</summary>
-        bool noErase;
-
         /**
-         * Vuelve a pintar las filas que cumplen $which (los chats: tiempos de espera, sin leer…) sin vaciar la lista ni borrar
-         * el fondo. Las cabeceras de grupo no cambian si la lista es la misma: no se repintan.
+         * Vuelve a pintar las filas que cumplen $which (los chats: tiempos de espera, sin leer…) sin vaciar la lista.
+         * Las cabeceras de grupo no cambian si la lista es la misma: no se repintan.
          */
         public void SoftRefresh(Func<int, bool> which)
         {
-            noErase = true;
+            var view = ClientRectangle;
+            for (int i = Math.Max(0, TopIndex); i < Items.Count; i++)
+            {
+                var r = GetItemRectangle(i);
+                if (r.Top >= view.Bottom) break;
+                if (which(i)) Invalidate(r);
+            }
+            Update();
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PAINTSTRUCT { public IntPtr hdc; public int fErase; public int left, top, right, bottom; public int fRestore, fIncUpdate; [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved; }
+        [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT ps);
+        [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT ps);
+
+        /**
+         * Doble búfer de verdad: la lista se pinta entera en memoria (WM_PRINTCLIENT con el DC de un mapa de bits, sin
+         * desplazamientos, así TextRenderer escribe en su sitio) y se copia a la pantalla de una vez. Así no se ve nunca una
+         * fila a medio pintar ni el fondo antes que el contenido.
+         */
+        void PaintBuffered()
+        {
+            PAINTSTRUCT ps;
+            IntPtr hdc = BeginPaint(Handle, out ps);
             try
             {
-                var view = ClientRectangle;
-                for (int i = Math.Max(0, TopIndex); i < Items.Count; i++)
+                var size = ClientSize;
+                if (hdc == IntPtr.Zero || size.Width <= 0 || size.Height <= 0) return;
+                using (var bmp = new Bitmap(size.Width, size.Height))
                 {
-                    var r = GetItemRectangle(i);
-                    if (r.Top >= view.Bottom) break;
-                    if (which(i)) Invalidate(r);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(BackColor);
+                        IntPtr mdc = g.GetHdc();
+                        try
+                        {
+                            var pm = Message.Create(Handle, 0x318 /* WM_PRINTCLIENT */, mdc, (IntPtr)0x4 /* PRF_CLIENT */);
+                            DefWndProc(ref pm);
+                        }
+                        finally { g.ReleaseHdc(mdc); }
+                    }
+                    using (var sg = Graphics.FromHdc(hdc)) sg.DrawImageUnscaled(bmp, 0, 0);
                 }
-                Update();
             }
-            finally { noErase = false; }
+            finally { EndPaint(Handle, ref ps); }
         }
 
         public Rectangle TrashRect(int index)
@@ -758,8 +787,9 @@ namespace BezaresChat
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203, WM_ERASEBKGND = 0x14;
-            if (m.Msg == WM_ERASEBKGND && noErase) { m.Result = (IntPtr)1; return; }
+            const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203, WM_ERASEBKGND = 0x14, WM_PAINT = 0xF;
+            if (m.Msg == WM_ERASEBKGND) { m.Result = (IntPtr)1; return; } // el fondo lo pone PaintBuffered
+            if (m.Msg == WM_PAINT && m.WParam == IntPtr.Zero) { PaintBuffered(); m.Result = IntPtr.Zero; return; }
             if (m.Msg == WM_LBUTTONDOWN || m.Msg == WM_LBUTTONDBLCLK)
             {
                 long lp = m.LParam.ToInt64();
