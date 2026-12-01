@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.1.1")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.1.2")]
 
 namespace BezaresChat
 {
@@ -723,11 +723,25 @@ namespace BezaresChat
         /// <summary>Sin borrar el fondo antes de pintar: cada fila se pinta entera (DrawConv), así no parpadea.</summary>
         bool noErase;
 
-        /** Vuelve a pintar las filas (tiempos de espera, sin leer…) sin vaciar la lista ni borrar el fondo. */
-        public void SoftRefresh()
+        /**
+         * Vuelve a pintar las filas que cumplen $which (los chats: tiempos de espera, sin leer…) sin vaciar la lista ni borrar
+         * el fondo. Las cabeceras de grupo no cambian si la lista es la misma: no se repintan.
+         */
+        public void SoftRefresh(Func<int, bool> which)
         {
             noErase = true;
-            try { Invalidate(); Update(); } finally { noErase = false; }
+            try
+            {
+                var view = ClientRectangle;
+                for (int i = Math.Max(0, TopIndex); i < Items.Count; i++)
+                {
+                    var r = GetItemRectangle(i);
+                    if (r.Top >= view.Bottom) break;
+                    if (which(i)) Invalidate(r);
+                }
+                Update();
+            }
+            finally { noErase = false; }
         }
 
         public Rectangle TrashRect(int index)
@@ -2113,7 +2127,16 @@ namespace BezaresChat
             left.Controls.Add(list);
             left.Paint += (s, e) => { using (var p = new Pen(U.Line)) e.Graphics.DrawLine(p, left.Width - 1, 0, left.Width - 1, left.Height); };
             list.MeasureItem += (s, e) => { e.ItemHeight = e.Index >= 0 && e.Index < list.Items.Count && list.Items[e.Index] is HeaderItem ? U.P(28) : U.P(58); };
-            list.DrawItem += DrawConv;
+            // Cada fila se pinta primero en memoria y después de una vez: no se ve el fondo antes que el texto (parpadeo).
+            list.DrawItem += (s, e) =>
+            {
+                if (e.Index < 0 || e.Bounds.Width <= 0 || e.Bounds.Height <= 0) { DrawConv(s, e); return; }
+                using (var buf = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds))
+                {
+                    DrawConv(s, new DrawItemEventArgs(buf.Graphics, e.Font, e.Bounds, e.Index, e.State, e.ForeColor, e.BackColor));
+                    buf.Render(e.Graphics);
+                }
+            };
             // Papelera en cada fila (recepción y administración): borra sin abrir la conversación.
             list.CanTrash = i => i >= 0 && i < list.Items.Count && list.Items[i] is ConvItem && Can("delete");
             list.TrashClicked += i => { var ci = i >= 0 && i < list.Items.Count ? list.Items[i] as ConvItem : null; if (ci != null) DeleteChat(ci.Id); };
@@ -3399,7 +3422,7 @@ namespace BezaresChat
             if (same)
             {
                 if (list.SelectedIndex != sel) list.SelectedIndex = sel;
-                list.SoftRefresh();
+                list.SoftRefresh(i => list.Items[i] is ConvItem);
             }
             else
             {
@@ -3413,7 +3436,8 @@ namespace BezaresChat
             }
             renderingList = false;
             int total = unread.Values.Sum();
-            Text = (ringing.Count > 0 ? "(" + ringing.Count + ") 📞 " : total > 0 ? "(" + total + ") " : "") + "Bezares Chat — " + U.S(me, "name");
+            string title = (ringing.Count > 0 ? "(" + ringing.Count + ") 📞 " : total > 0 ? "(" + total + ") " : "") + "Bezares Chat — " + U.S(me, "name");
+            if (Text != title) Text = title; // cambiar el título sin necesidad hace que la barra de título parpadee
         }
 
         /** ¿Es la misma fila (mismo grupo y contador, o el mismo chat con los mismos chats de la persona)? */
