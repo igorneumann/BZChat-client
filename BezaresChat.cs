@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.11.27.2")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.1.1")]
 
 namespace BezaresChat
 {
@@ -720,6 +720,16 @@ namespace BezaresChat
 
         public ConvListBox() { DoubleBuffered = true; }
 
+        /// <summary>Sin borrar el fondo antes de pintar: cada fila se pinta entera (DrawConv), así no parpadea.</summary>
+        bool noErase;
+
+        /** Vuelve a pintar las filas (tiempos de espera, sin leer…) sin vaciar la lista ni borrar el fondo. */
+        public void SoftRefresh()
+        {
+            noErase = true;
+            try { Invalidate(); Update(); } finally { noErase = false; }
+        }
+
         public Rectangle TrashRect(int index)
         {
             var b = GetItemRectangle(index);
@@ -734,7 +744,8 @@ namespace BezaresChat
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203;
+            const int WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203, WM_ERASEBKGND = 0x14;
+            if (m.Msg == WM_ERASEBKGND && noErase) { m.Result = (IntPtr)1; return; }
             if (m.Msg == WM_LBUTTONDOWN || m.Msg == WM_LBUTTONDBLCLK)
             {
                 long lp = m.LParam.ToInt64();
@@ -3365,10 +3376,7 @@ namespace BezaresChat
             // Una fila por persona (la búsqueda mira en todos sus chats)
             BuildPeople();
             var byGroup = people.Values.Where(l => l.Any(match)).Select(Representative).GroupBy(GroupOf).ToDictionary(g => g.Key, g => g.ToList());
-            renderingList = true;
-            list.BeginUpdate();
-            int top = list.TopIndex;
-            list.Items.Clear();
+            var next = new List<object>();
             foreach (var h in groups)
             {
                 List<J> items;
@@ -3378,16 +3386,43 @@ namespace BezaresChat
                     ? items.OrderByDescending(c => ringing.Contains(U.L(c, "id")) ? 1 : 0).ThenBy(c => U.L(c, "last_customer_at") > 0 ? U.L(c, "last_customer_at") : U.L(c, "updated_at")).ToList()
                     : items.OrderByDescending(c => U.L(c, "updated_at")).ToList();
                 h.Count = ordered.Count;
-                list.Items.Add(h);
+                next.Add(h);
                 if (collapsedGroups.Contains(h.Key) && q == "") continue; // grupo plegado (la búsqueda los despliega)
-                foreach (var c in ordered) list.Items.Add(new ConvItem { Id = U.L(c, "id"), Group = h.Key, Ids = PersonIds(U.L(c, "id")) });
+                foreach (var c in ordered) next.Add(new ConvItem { Id = U.L(c, "id"), Group = h.Key, Ids = PersonIds(U.L(c, "id")) });
             }
-            for (int i = 0; i < list.Items.Count; i++) { var ci = list.Items[i] as ConvItem; if (ci != null && ci.Ids.Contains(activeId)) list.SelectedIndex = i; }
-            if (top < list.Items.Count) list.TopIndex = top;
-            list.EndUpdate();
+            renderingList = true;
+            // Cada sincronización (2 s) llega aquí: si las filas son las mismas, solo se repintan (vaciar y rellenar la lista parpadea).
+            bool same = next.Count == list.Items.Count;
+            for (int i = 0; same && i < next.Count; i++) same = SameRow(list.Items[i], next[i]);
+            int sel = -1;
+            for (int i = 0; i < next.Count; i++) { var ci = next[i] as ConvItem; if (ci != null && ci.Ids.Contains(activeId)) sel = i; }
+            if (same)
+            {
+                if (list.SelectedIndex != sel) list.SelectedIndex = sel;
+                list.SoftRefresh();
+            }
+            else
+            {
+                list.BeginUpdate();
+                int top = list.TopIndex;
+                list.Items.Clear();
+                list.Items.AddRange(next.ToArray());
+                if (sel >= 0) list.SelectedIndex = sel;
+                if (top < list.Items.Count) list.TopIndex = top;
+                list.EndUpdate();
+            }
             renderingList = false;
             int total = unread.Values.Sum();
             Text = (ringing.Count > 0 ? "(" + ringing.Count + ") 📞 " : total > 0 ? "(" + total + ") " : "") + "Bezares Chat — " + U.S(me, "name");
+        }
+
+        /** ¿Es la misma fila (mismo grupo y contador, o el mismo chat con los mismos chats de la persona)? */
+        static bool SameRow(object a, object b)
+        {
+            var ha = a as HeaderItem; var hb = b as HeaderItem;
+            if (ha != null || hb != null) return ha != null && hb != null && ha.Key == hb.Key && ha.Count == hb.Count;
+            var ca = a as ConvItem; var cb = b as ConvItem;
+            return ca != null && cb != null && ca.Id == cb.Id && ca.Group == cb.Group && ca.Ids.SequenceEqual(cb.Ids);
         }
 
         void DrawConv(object sender, DrawItemEventArgs e)
