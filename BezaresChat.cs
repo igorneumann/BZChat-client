@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.1.2")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.1.3")]
 
 namespace BezaresChat
 {
@@ -2127,16 +2127,8 @@ namespace BezaresChat
             left.Controls.Add(list);
             left.Paint += (s, e) => { using (var p = new Pen(U.Line)) e.Graphics.DrawLine(p, left.Width - 1, 0, left.Width - 1, left.Height); };
             list.MeasureItem += (s, e) => { e.ItemHeight = e.Index >= 0 && e.Index < list.Items.Count && list.Items[e.Index] is HeaderItem ? U.P(28) : U.P(58); };
-            // Cada fila se pinta primero en memoria y después de una vez: no se ve el fondo antes que el texto (parpadeo).
-            list.DrawItem += (s, e) =>
-            {
-                if (e.Index < 0 || e.Bounds.Width <= 0 || e.Bounds.Height <= 0) { DrawConv(s, e); return; }
-                using (var buf = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds))
-                {
-                    DrawConv(s, new DrawItemEventArgs(buf.Graphics, e.Font, e.Bounds, e.Index, e.State, e.ForeColor, e.BackColor));
-                    buf.Render(e.Graphics);
-                }
-            };
+            // Sin pintar en memoria: TextRenderer no respeta el desplazamiento de BufferedGraphics y los textos salían fuera de su fila.
+            list.DrawItem += DrawConv;
             // Papelera en cada fila (recepción y administración): borra sin abrir la conversación.
             list.CanTrash = i => i >= 0 && i < list.Items.Count && list.Items[i] is ConvItem && Can("delete");
             list.TrashClicked += i => { var ci = i >= 0 && i < list.Items.Count ? list.Items[i] as ConvItem : null; if (ci != null) DeleteChat(ci.Id); };
