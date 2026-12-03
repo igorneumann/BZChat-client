@@ -147,6 +147,7 @@ namespace BezaresChat
 
         public static string S(J d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
         public static long L(J d, string k) { object v; if (d == null || !d.TryGetValue(k, out v) || v == null) return 0; try { return Convert.ToInt64(v); } catch { return 0; } }
+        public static J O(J d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v as J : null; }
         public static bool B(J d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v is bool && (bool)v; }
         public static List<J> A(J d, string k)
         {
@@ -1717,6 +1718,91 @@ namespace BezaresChat
         protected override void OnPaintBackground(PaintEventArgs e) { base.OnPaintBackground(e); Watermark.Draw(e.Graphics, ClientSize); }
     }
 
+    /// <summary>Lo que se ve sin un chat abierto: el resumen de la bandeja, con la BZ de fondo. Las cifras de ahora (esperan
+    /// respuesta, sin atender, sin asignar, tuyos, resueltos hoy y por canal) salen de la lista y se actualizan en cada
+    /// sincronización; la línea de los últimos 7 días la manda el servidor en la carga completa (cada minuto).</summary>
+    class SummaryView : Panel
+    {
+        public class Stat { public string Label; public int N; public Color Fg; }
+        public List<Stat> Stats = new List<Stat>();
+        public string Channels = "", Week = "";
+        public Btn BNext = new Btn { Text = "Abrir el que más espera", BackColor = U.Brand, ForeColor = Color.White, Font = U.Bold, Visible = false, Cursor = Cursors.Hand };
+        static readonly Font Big = new Font("Segoe UI", 20f, FontStyle.Bold);
+        string sig = "";
+        int top, cardW, cardH, gap, cols;
+
+        public SummaryView()
+        {
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            Controls.Add(BNext);
+        }
+
+        /** Cambia las cifras; solo repinta si algo ha cambiado (llega cada 2 s). */
+        public void Set(List<Stat> stats, string channels, string week, bool next)
+        {
+            string s2 = string.Join("|", stats.Select(x => x.Label + x.N)) + "|" + channels + "|" + week + "|" + next;
+            if (s2 == sig) return;
+            sig = s2; Stats = stats; Channels = channels; Week = week; BNext.Visible = next;
+            PerformLayout(); Invalidate();
+        }
+
+        Size Block()
+        {
+            gap = U.P(10); cardH = U.P(84);
+            int maxW = Math.Min(ClientSize.Width - U.P(40), U.P(620));
+            cols = Math.Max(1, Math.Min(Math.Max(1, Stats.Count), (maxW + gap) / (U.P(104) + gap)));
+            cardW = Stats.Count == 0 ? 0 : (maxW - gap * (cols - 1)) / cols;
+            int rows = Stats.Count == 0 ? 0 : (Stats.Count + cols - 1) / cols;
+            int h = U.P(34) + rows * cardH + Math.Max(0, rows - 1) * gap + U.P(16) + U.P(20) + (Week != "" ? U.P(20) : 0) + U.P(18) + U.P(40) + U.P(14) + U.P(20);
+            return new Size(maxW, h);
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            var b = Block();
+            top = Math.Max(U.P(20), (ClientSize.Height - b.Height) / 2);
+            int rows = Stats.Count == 0 ? 0 : (Stats.Count + cols - 1) / cols;
+            int y = top + U.P(34) + rows * cardH + Math.Max(0, rows - 1) * gap + U.P(16) + U.P(20) + (Week != "" ? U.P(20) : 0) + U.P(18);
+            int w = Math.Max(U.P(200), TextRenderer.MeasureText(BNext.Text, BNext.Font).Width + U.P(36));
+            BNext.SetBounds((ClientSize.Width - w) / 2, y, w, U.P(40));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            Watermark.Draw(g, ClientSize);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var b = Block();
+            int x0 = (ClientSize.Width - b.Width) / 2, y = top;
+            var center = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(g, "Resumen de los chats", U.Title, new Rectangle(x0, y, b.Width, U.P(26)), U.Ink, center);
+            y += U.P(34);
+            int rows = Stats.Count == 0 ? 0 : (Stats.Count + cols - 1) / cols;
+            for (int i = 0; i < Stats.Count; i++)
+            {
+                int r = i / cols, c = i % cols, inRow = Math.Min(cols, Stats.Count - r * cols);
+                int rowW = inRow * cardW + (inRow - 1) * gap, rx = (ClientSize.Width - rowW) / 2; // la última fila, centrada
+                var rc = new Rectangle(rx + c * (cardW + gap), y + r * (cardH + gap), cardW, cardH);
+                using (var path = U.Round(rc, U.P(12)))
+                {
+                    using (var br = new SolidBrush(Color.White)) g.FillPath(br, path);
+                    using (var pen = new Pen(U.Line)) g.DrawPath(pen, path);
+                }
+                var st = Stats[i];
+                TextRenderer.DrawText(g, st.N.ToString(), Big, new Rectangle(rc.X, rc.Y + U.P(12), rc.Width, U.P(36)), st.N > 0 ? st.Fg : U.Ink, center);
+                TextRenderer.DrawText(g, st.Label, U.Small, new Rectangle(rc.X + U.P(4), rc.Y + U.P(52), rc.Width - U.P(8), U.P(20)), U.Ink2, center);
+            }
+            y += rows * cardH + Math.Max(0, rows - 1) * gap + U.P(16);
+            TextRenderer.DrawText(g, Channels, U.Base, new Rectangle(x0, y, b.Width, U.P(20)), U.Ink2, center);
+            y += U.P(20);
+            if (Week != "") { TextRenderer.DrawText(g, Week, U.Small, new Rectangle(x0, y, b.Width, U.P(20)), U.Muted, center); y += U.P(20); }
+            y += U.P(18) + U.P(40) + U.P(14);
+            TextRenderer.DrawText(g, "O elige un chat de la lista.", U.Small, new Rectangle(x0, y, b.Width, U.P(20)), U.Muted, center);
+        }
+    }
+
     /// <summary>Fila transparente de la conversación: deja ver el fondo alrededor de la burbuja.</summary>
     class Row : Panel
     {
@@ -2089,7 +2175,8 @@ namespace BezaresChat
         ContextMenuStrip templatesMenu = new ContextMenuStrip();
         List<J> templates = new List<J>();
         Panel chatPanel = new Panel { Dock = DockStyle.Fill, Visible = false };
-        Label empty = new WatermarkLabel { Text = "Selecciona un chat de la lista", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.Gray, BackColor = Color.FromArgb(245, 244, 240) };
+        SummaryView empty = new SummaryView { Dock = DockStyle.Fill, BackColor = Color.FromArgb(245, 244, 240) }; // sin chat abierto: el resumen
+        J week; // resumen de los últimos 7 días (del servidor, en la carga completa)
         // Barra superior: estado de conexión, buscador y conectar/desconectar
         Label status = new Label { Dock = DockStyle.Fill, ForeColor = Color.DimGray, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
         Panel statusBar = new Panel { Dock = DockStyle.Top, BackColor = Color.White };
@@ -2309,6 +2396,7 @@ namespace BezaresChat
             statusBar.Paint += (s, e) => { using (var p = new Pen(U.Line)) e.Graphics.DrawLine(p, 0, statusBar.Height - 1, statusBar.Width, statusBar.Height - 1); };
             tips.SetToolTip(bOnline, "Desconectado no recibes chats nuevos, avisos ni transferencias (los compañeros te ven desconectado)");
             bOnline.Click += (s, e) => ToggleOnline();
+            empty.BNext.Click += (s, e) => { if (nextId != 0) OpenChat(nextId); };
             Controls.Add(chatPanel); Controls.Add(empty); Controls.Add(left); Controls.Add(statusBar);
             // Versión de Bezares Chat, abajo a la derecha: la que dice el servidor (app/VERSION), la misma que enseña el panel.
             verLabel = new Label { Dock = DockStyle.Bottom, Height = U.P(18), Text = "", TextAlign = ContentAlignment.MiddleRight,
@@ -3249,6 +3337,7 @@ namespace BezaresChat
             if (appVer != "" && verLabel != null && verLabel.Text != "v" + appVer) verLabel.Text = "v" + appVer;
             agents = U.A(d, "agents");
             typing = U.A(d, "typing");
+            var wk = U.O(d, "week"); if (wk != null) week = wk;
             UpdateSignups(U.A(d, "signups"));
             RefreshMyPerms();
             var incoming = U.A(d, "conversations");
@@ -3460,6 +3549,50 @@ namespace BezaresChat
             int total = unread.Values.Sum();
             string title = (ringing.Count > 0 ? "(" + ringing.Count + ") 📞 " : total > 0 ? "(" + total + ") " : "") + "Bezares Chat — " + U.S(me, "name");
             if (Text != title) Text = title; // cambiar el título sin necesidad hace que la barra de título parpadee
+            UpdateSummary();
+        }
+
+        /** El resumen que se ve sin un chat abierto (SummaryView): cifras de la lista y los últimos 7 días del servidor. */
+        void UpdateSummary()
+        {
+            if (me == null) return;
+            long myId = U.L(me, "id");
+            var all = convs.Values.ToList();
+            var open = all.Where(c => U.S(c, "status") == "open").ToList();
+            long today = new DateTimeOffset(DateTime.Today).ToUnixTimeMilliseconds();
+            var stats = new List<SummaryView.Stat>
+            {
+                new SummaryView.Stat { Label = "Esperan respuesta", N = open.Count(c => WaitMs(c) > 0), Fg = U.AmberD },
+                new SummaryView.Stat { Label = "Sin atender", N = open.Count(c => ringing.Contains(U.L(c, "id"))), Fg = U.BrandD },
+                new SummaryView.Stat { Label = "Sin asignar", N = open.Count(c => U.L(c, "assigned_to") == 0), Fg = U.Ink },
+                new SummaryView.Stat { Label = "Tuyos abiertos", N = open.Count(c => U.L(c, "assigned_to") == myId), Fg = U.Ink },
+                new SummaryView.Stat { Label = "Resueltos hoy", N = all.Count(c => U.S(c, "status") == "resolved" && U.L(c, "resolved_at") >= today), Fg = U.GreenD },
+            };
+            var names = new Dictionary<string, string> { { "web", "Web" }, { "whatsapp", "WhatsApp" }, { "facebook", "Messenger" } };
+            string channels = open.Count == 0 ? "No hay chats abiertos."
+                : "Abiertos por canal: " + string.Join(" · ", open.GroupBy(c => U.S(c, "channel")).Select(gr => (names.ContainsKey(gr.Key) ? names[gr.Key] : gr.Key) + " " + gr.Count()));
+            string wk = "";
+            long total = U.L(week, "total");
+            if (total > 0)
+            {
+                wk = "Últimos 7 días: " + total + " chats · " + (U.L(week, "answered") * 100 / total) + " % contestados";
+                object med; if (week != null && week.TryGetValue("median", out med) && med != null) wk += " · primera respuesta en " + Dur(U.L(week, "median")) + " (mediana)";
+            }
+            var next = open.Where(c => ringing.Contains(U.L(c, "id")) || WaitMs(c) > 0)
+                .OrderBy(c => U.L(c, "last_customer_at") > 0 ? U.L(c, "last_customer_at") : U.L(c, "updated_at")).FirstOrDefault();
+            nextId = next == null ? 0 : U.L(next, "id");
+            empty.Set(stats, channels, wk, next != null);
+        }
+        long nextId; // el chat que más espera (botón «Abrir el que más espera» del resumen)
+
+        static string Dur(long ms)
+        {
+            long s = (ms + 500) / 1000;
+            if (s < 60) return s + " s";
+            long m = s / 60;
+            if (m < 60) return m + " min";
+            long h = m / 60;
+            return h < 24 ? h + " h " + (m % 60) + " min" : (h / 24) + " d " + (h % 24) + " h";
         }
 
         /** ¿Es la misma fila (mismo grupo y contador, o el mismo chat con los mismos chats de la persona)? */
