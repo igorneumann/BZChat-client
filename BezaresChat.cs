@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.1.4")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.3.1")]
 
 namespace BezaresChat
 {
