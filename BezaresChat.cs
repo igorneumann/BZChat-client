@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.4.1")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.4.2")]
 
 namespace BezaresChat
 {
@@ -1548,7 +1548,7 @@ namespace BezaresChat
         public Label LWho = new Label { Font = new Font("Segoe UI", 12.5f, FontStyle.Bold), ForeColor = Color.White, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Top, Height = 28, UseMnemonic = false };
         public Label LMsg = new Label { Font = new Font("Segoe UI", 9.5f), ForeColor = Color.White, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopLeft, Dock = DockStyle.Fill, UseMnemonic = false };
         public Button BAnswer = new Btn { Text = "📞\nATENDER", Font = new Font("Segoe UI", 13f, FontStyle.Bold), BackColor = Color.FromArgb(26, 127, 55), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Width = 130, Dock = DockStyle.Right };
-        public LinkLabel LLater = new LinkLabel { Text = "Posponer 2 minutos", Font = new Font("Segoe UI", 8.5f), LinkColor = Color.White, ActiveLinkColor = Color.White, AutoSize = false, TextAlign = ContentAlignment.BottomLeft, Dock = DockStyle.Bottom, Height = 18 };
+        public LinkLabel LLater = new LinkLabel { Text = "Posponer:  1 min   2 min   5 min", Font = new Font("Segoe UI", 8.5f), LinkColor = Color.White, ActiveLinkColor = Color.White, AutoSize = false, TextAlign = ContentAlignment.BottomLeft, Dock = DockStyle.Bottom, Height = 18 };
         System.Windows.Forms.Timer blink = new System.Windows.Forms.Timer { Interval = 450 };
         bool phase;
 
@@ -1562,6 +1562,9 @@ namespace BezaresChat
             BackColor = Color.FromArgb(220, 30, 40);
             Padding = new Padding(10);
             BAnswer.FlatAppearance.BorderSize = 0;
+            // Posponer: un enlace por cada opcion; el valor de cada enlace son los minutos.
+            LLater.Links.Clear();
+            foreach (var m in new[] { 1, 2, 5 }) { var t = m + " min"; LLater.Links.Add(LLater.Text.IndexOf(t), t.Length, m); }
             var text = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 10, 0), BackColor = Color.Transparent };
             // Orden de anclaje: el último añadido se coloca primero (cabecera arriba del todo).
             text.Controls.Add(LMsg); text.Controls.Add(LLater); text.Controls.Add(LWho); text.Controls.Add(LHead);
@@ -2444,7 +2447,7 @@ namespace BezaresChat
             trayBlink.Tick += (s, e) => tray.Icon = tray.Icon == icoAlert ? icoNormal : icoAlert;
 
             ringForm.BAnswer.Click += (s, e) => AnswerRinging();
-            ringForm.LLater.LinkClicked += (s, e) => { snoozeUntil = DateTime.Now.AddMinutes(2); UpdateRinging(); };
+            ringForm.LLater.LinkClicked += (s, e) => { snoozeUntil = DateTime.Now.AddMinutes(e.Link.LinkData is int ? (int)e.Link.LinkData : 2); UpdateRinging(); };
 
             updTimer.Tick += async (s, e) => await UpdateTick();
             updTimer.Start();
