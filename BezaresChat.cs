@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Bezares Chat")]
 [assembly: System.Reflection.AssemblyProduct("Bezares Chat")]
-[assembly: System.Reflection.AssemblyVersion("2026.12.3.1")]
+[assembly: System.Reflection.AssemblyVersion("2026.12.4.1")]
 
 namespace BezaresChat
 {
@@ -28,6 +28,9 @@ namespace BezaresChat
     static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+        // Si se abre otra copia, esta avisa a la que ya estaba abierta para que muestre su ventana (aunque este minimizada o en la bandeja).
+        public static EventWaitHandle ShowSignal;
 
         public static void LogError(Exception ex)
         {
@@ -48,7 +51,13 @@ namespace BezaresChat
             {
                 // Recién actualizado: se espera a que se cierre la versión anterior.
                 if (!created && updated) { try { created = mutex.WaitOne(20000); } catch (AbandonedMutexException) { created = true; } }
-                if (!created) { MessageBox.Show("Bezares Chat ya está abierto (mira junto al reloj, en la bandeja del sistema).", "Bezares Chat"); return; }
+                if (!created)
+                {
+                    try { AllowSetForegroundWindow(-1); } catch { }
+                    try { using (var ev = EventWaitHandle.OpenExisting("BezaresChat_Show")) ev.Set(); return; } catch { }
+                    MessageBox.Show("Bezares Chat ya está abierto (mira junto al reloj, en la bandeja del sistema).", "Bezares Chat"); return; // la otra copia es antigua y no escucha el aviso
+                }
+                ShowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "BezaresChat_Show");
                 try { SetProcessDPIAware(); } catch { }
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288; // TLS 1.2 / 1.3
                 Application.EnableVisualStyles();
@@ -2409,6 +2418,9 @@ namespace BezaresChat
             tray.Text = "Bezares Chat";
             tray.Visible = true;
             tray.DoubleClick += (s, e) => ShowMain();
+            var ui = SynchronizationContext.Current;
+            if (Program.ShowSignal != null && ui != null)
+                new Thread(() => { while (Program.ShowSignal.WaitOne()) ui.Post(_ => ShowMain(), null); }) { IsBackground = true }.Start();
             tray.BalloonTipClicked += (s, e) => ShowMain();
             msgMenu.Opening += (s, e) => e.Cancel = !BuildMsgMenu();
             var menu = new ContextMenuStrip();
